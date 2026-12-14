@@ -412,6 +412,34 @@ footer strong { color: var(--light); }
     transition: none !important;
   }
 }
+
+/* Panel administratora */
+.admin-entry { margin-top: 12px; text-align: center; }
+.admin-entry button, .admin-actions button {
+  background: #211532; color: #d8b4fe; border: 1px solid #a855f766;
+  border-radius: 8px; padding: 11px 16px; cursor: pointer; font-weight: 800;
+}
+.admin-entry button:hover, .admin-actions button:hover { border-color: var(--purple); }
+.admin-modal {
+  position: fixed; inset: 0; z-index: 100; display: none; place-items: center;
+  padding: 20px; background: #05030be8; backdrop-filter: blur(10px);
+}
+.admin-modal.open { display: grid; }
+.admin-box {
+  width: min(100%, 430px); padding: 28px; border: 1px solid #a855f788;
+  border-radius: 16px; background: #151020; box-shadow: 0 0 55px #a855f733;
+}
+.admin-box h2 { font-family: 'Orbitron', sans-serif; font-size: 20px; margin-bottom: 12px; }
+.admin-box p { color: var(--muted); line-height: 1.6; font-size: 13px; margin-bottom: 16px; }
+.admin-box input {
+  width: 100%; padding: 13px; border-radius: 8px; border: 1px solid #a855f766;
+  background: #090611; color: white; margin-bottom: 12px;
+}
+.admin-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+.admin-actions .primary { background: linear-gradient(120deg, #9333ea, #6d28d9); color: white; }
+.admin-message { min-height: 20px; margin-top: 12px; color: #d8b4fe; font-size: 13px; }
+.admin-close { float: right; background: transparent; color: white; border: 0; font-size: 22px; cursor: pointer; }
+
 </style>
 </head>
 
@@ -483,14 +511,17 @@ footer strong { color: var(--light); }
     <p>Nie czekaj! Skopiuj adres serwera i wskakuj do Minecrafta.</p>
 
     <div class="ip">
-      <strong id="serverIP">eternalsmp.gmht.pl</strong>
-      <button onclick="copyIP()" id="copyButton">📋 KOPIUJ IP</button>
+      <strong id="serverIP">ŁADOWANIE...</strong>
+      <button onclick="copyIP()" id="copyButton" disabled>📋 KOPIUJ IP</button>
     </div>
 
     <div class="details">
       <span class="detail">🎮 Minecraft Java Edition</span>
       <span class="detail">⚙ Wersja 1.21.11</span>
       <span class="detail">💜 EternalSMP</span>
+    </div>
+    <div class="admin-entry">
+      <button type="button" onclick="openAdmin()">🔐 PANEL ADMINISTRATORA</button>
     </div>
   </div>
 </section>
@@ -532,7 +563,7 @@ footer strong { color: var(--light); }
   <div class="faq">
     <details>
       <summary>Jak dołączyć do EternalSMP?</summary>
-      <p>Uruchom Minecraft Java Edition, wybierz tryb Multiplayer, dodaj serwer i wpisz eternalsmp.gmht.pl.</p>
+      <p>Uruchom Minecraft Java Edition, wybierz tryb Multiplayer, dodaj serwer i wpisz adres wyświetlony w sekcji „Dołącz do gry”, gdy administrator go udostępni.</p>
     </details>
 
     <details>
@@ -560,22 +591,148 @@ footer strong { color: var(--light); }
   <p>Nieoficjalny projekt społecznościowy. Nie jest powiązany z Mojang ani Microsoft.</p>
 </footer>
 
+
+<div class="admin-modal" id="adminModal" role="dialog" aria-modal="true" aria-labelledby="adminTitle">
+  <div class="admin-box">
+    <button class="admin-close" type="button" onclick="closeAdmin()" aria-label="Zamknij">×</button>
+    <h2 id="adminTitle">PANEL ADMINISTRATORA</h2>
+    <p id="adminIntro">Zaloguj się hasłem administratora, aby zarządzać widocznością adresu serwera.</p>
+    <form id="adminLoginForm" onsubmit="adminLogin(event)">
+      <input id="adminPassword" type="password" autocomplete="current-password" placeholder="Hasło administratora" required>
+      <div class="admin-actions">
+        <button class="primary" type="submit">ZALOGUJ</button>
+      </div>
+    </form>
+    <div id="adminControls" hidden>
+      <p>Ustaw widoczność adresu serwera dla wszystkich odwiedzających.</p>
+      <div class="admin-actions">
+        <button class="primary" type="button" onclick="setIPHidden(true)">UKRYJ IP</button>
+        <button type="button" onclick="setIPHidden(false)">POKAŻ IP</button>
+        <button type="button" onclick="adminLogout()">WYLOGUJ</button>
+      </div>
+    </div>
+    <div class="admin-message" id="adminMessage" role="status"></div>
+  </div>
+</div>
+
 <script>
-function copyIP() {
-  const ip = "eternalsmp.gmht.pl";
-  const button = document.getElementById("copyButton");
+const WORKER_URL = "https://square-butterfly-df88.stochmaldominik35.workers.dev";
+const ORIGINAL_SERVER_IP = "eternalsmp.gmht.pl";
+let currentIPHidden = false;
+let adminToken = sessionStorage.getItem("eternalsmp_admin_token") || "";
 
-  function success() {
-    button.textContent = "✓ SKOPIOWANO!";
-    setTimeout(() => button.textContent = "📋 KOPIUJ IP", 2000);
-  }
-
-  if (navigator.clipboard && window.isSecureContext) {
-    navigator.clipboard.writeText(ip).then(success).catch(() => fallbackCopy(ip, success));
-  } else {
-    fallbackCopy(ip, success);
+async function refreshServerStatus() {
+  const ipElement = document.getElementById("serverIP");
+  const copyButton = document.getElementById("copyButton");
+  try {
+    const response = await fetch(`${WORKER_URL}/api/status`, { cache: "no-store" });
+    if (!response.ok) throw new Error("Status unavailable");
+    const data = await response.json();
+    currentIPHidden = data.hidden === true;
+    ipElement.textContent = currentIPHidden ? "NIEUJAWNIONE" : ORIGINAL_SERVER_IP;
+    copyButton.disabled = currentIPHidden;
+    copyButton.style.opacity = currentIPHidden ? ".45" : "1";
+    copyButton.textContent = currentIPHidden ? "🔒 IP UKRYTE" : "📋 KOPIUJ IP";
+  } catch (error) {
+    ipElement.textContent = "CHWILOWO NIEDOSTĘPNE";
+    copyButton.disabled = true;
   }
 }
+
+async function copyIP() {
+  if (currentIPHidden) return;
+  const button = document.getElementById("copyButton");
+  try {
+    await navigator.clipboard.writeText(ORIGINAL_SERVER_IP);
+    button.textContent = "✓ SKOPIOWANO!";
+    setTimeout(() => refreshServerStatus(), 1800);
+  } catch {
+    fallbackCopy(ORIGINAL_SERVER_IP, () => {
+      button.textContent = "✓ SKOPIOWANO!";
+      setTimeout(() => refreshServerStatus(), 1800);
+    });
+  }
+}
+
+function openAdmin() {
+  document.getElementById("adminModal").classList.add("open");
+  document.getElementById("adminMessage").textContent = "";
+  document.getElementById("adminLoginForm").hidden = Boolean(adminToken);
+  document.getElementById("adminControls").hidden = !adminToken;
+  document.getElementById("adminIntro").textContent = adminToken
+    ? "Jesteś zalogowany jako administrator."
+    : "Zaloguj się hasłem administratora.";
+}
+
+function closeAdmin() {
+  document.getElementById("adminModal").classList.remove("open");
+}
+
+async function adminLogin(event) {
+  event.preventDefault();
+  const passwordInput = document.getElementById("adminPassword");
+  const message = document.getElementById("adminMessage");
+  message.textContent = "Logowanie...";
+  try {
+    const response = await fetch(`${WORKER_URL}/api/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: passwordInput.value })
+    });
+    const data = await response.json();
+    passwordInput.value = "";
+    if (!response.ok || !data.token) throw new Error(data.error || "Logowanie nieudane");
+    adminToken = data.token;
+    sessionStorage.setItem("eternalsmp_admin_token", adminToken);
+    document.getElementById("adminLoginForm").hidden = true;
+    document.getElementById("adminControls").hidden = false;
+    document.getElementById("adminIntro").textContent = "Jesteś zalogowany jako administrator.";
+    message.textContent = "Zalogowano pomyślnie.";
+  } catch (error) {
+    message.textContent = error.message || "Nie udało się zalogować.";
+  }
+}
+
+async function setIPHidden(hidden) {
+  const message = document.getElementById("adminMessage");
+  message.textContent = "Zapisywanie ustawienia...";
+  try {
+    const response = await fetch(`${WORKER_URL}/api/visibility`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${adminToken}`
+      },
+      body: JSON.stringify({ hidden })
+    });
+    const data = await response.json();
+    if (response.status === 401) {
+      adminLogout();
+      throw new Error("Sesja wygasła. Zaloguj się ponownie.");
+    }
+    if (!response.ok) throw new Error(data.error || "Nie udało się zapisać ustawienia.");
+    message.textContent = hidden ? "IP zostało ukryte." : "IP zostało ponownie udostępnione.";
+    await refreshServerStatus();
+  } catch (error) {
+    message.textContent = error.message || "Błąd połączenia.";
+  }
+}
+
+function adminLogout() {
+  adminToken = "";
+  sessionStorage.removeItem("eternalsmp_admin_token");
+  document.getElementById("adminLoginForm").hidden = false;
+  document.getElementById("adminControls").hidden = true;
+  document.getElementById("adminPassword").value = "";
+  document.getElementById("adminMessage").textContent = "Wylogowano.";
+}
+
+document.getElementById("adminModal").addEventListener("click", event => {
+  if (event.target.id === "adminModal") closeAdmin();
+});
+
+refreshServerStatus();
+setInterval(refreshServerStatus, 30000);
 
 function fallbackCopy(text, success) {
   const input = document.createElement("textarea");
